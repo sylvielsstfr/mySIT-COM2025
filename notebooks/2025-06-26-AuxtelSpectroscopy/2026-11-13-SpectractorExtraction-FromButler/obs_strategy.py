@@ -1,0 +1,339 @@
+"""Paper figures describing the AuxTel spectro-photometric observation strategy.
+
+Every ``plot_*`` function takes the exposure table returned by ``prepare``
+(one row per exposure) and/or the target catalog returned by ``build_catalog``,
+and returns a matplotlib Figure.
+
+Requires: numpy, pandas, matplotlib, astropy, astroquery>=0.4.8, getCalspec.
+"""
+import os
+import re
+
+import astropy.units as u
+import matplotlib.pyplot as plt
+import numpy as np
+import pandas as pd
+from astropy.coordinates import AltAz, EarthLocation, SkyCoord
+from astropy.time import Time
+from matplotlib.colors import LogNorm, Normalize
+
+FILTERS = ["empty", "BG40", "OG550"]
+FCOLORS = {"empty": "green", "BG40": "blue", "OG550": "red"}
+POLAR = "HD185975"  # CALSPEC standard close to the south celestial pole
+PACHON = EarthLocation(lat=-30.2446 * u.deg, lon=-70.7494 * u.deg, height=2663 * u.m)
+BV_NORM = Normalize(-0.35, 1.0)
+BV_CMAP = plt.cm.RdYlBu_r
+
+
+def normalize_target(name):
+    """Merge spelling variants, e.g. 'HD 38666' / 'HD038666' -> 'HD38666'."""
+    s = str(name).strip().replace(" ", "")
+    m = re.fullmatch(r"HD0*(\d+)", s, flags=re.IGNORECASE)
+    return f"HD{m.group(1)}" if m else s
+
+
+def simbad_name(target):
+    """Identifier understood by SIMBAD."""
+    if target.startswith("HD"):
+        return f"HD {target[2:]}"
+    if target.startswith("WD"):
+        return "WD " + target[2:].lstrip("_")
+    m = re.fullmatch(r"BD([+-]\d{2})(\d+)", target)
+    return f"BD{m.group(1)} {m.group(2)}" if m else target
+
+
+def prepare(df):
+    """Keep empty/BG40/OG550 exposures; add target, filt, date, night."""
+    out = df.copy()
+    prefix = out["FILTER"].astype(str).str.split("~").str[0]
+    out["filt"] = prefix.str.split("_").str[0]
+    n_all = len(out)
+    out = out[out["filt"].isin(FILTERS)].copy()
+    print(f"{n_all - len(out)} / {n_all} exposures dropped (other filters)")
+    out["target"] = out["TARGET"].map(normalize_target)
+    out["date"] = pd.to_datetime(out["DATE-OBS"], format="ISO8601")
+    out["night"] = out["id"] // 100_000
+    return out
+
+
+def build_catalog(targets, cache="data/target_catalog.csv"):
+    """Query SIMBAD (position, type, parallax, magnitudes); cached to CSV."""
+    if cache and os.path.exists(cache):
+        cat = pd.read_csv(cache, index_col="target")
+        if set(targets) <= set(cat.index):
+            return cat.loc[list(targets)]
+
+    for server in ("simbad.cds.unistra.fr", "simbad.harvard.edu"):
+        try:
+            rows = _query_simbad(targets, server)
+            break
+        except Exception as err:  # pyvo, requests or urllib3 errors
+            print(f"{server} unavailable: {type(err).__name__}")
+    else:
+        print("SIMBAD down: using Hipparcos (CfA VizieR mirror), HD stars only")
+        rows = _query_hipparcos(targets)
+        cache = None  # do not cache this partial catalog
+    return _finalize(rows, cache)
+
+
+def _query_simbad(targets, server):
+    from astroquery.simbad import SimbadClass
+
+    Simbad = SimbadClass()
+    Simbad.server = server
+    rows = []
+    for target in targets:
+        row = {"target": target}
+        obj = Simbad.query_object(simbad_name(target))
+        if obj is None or len(obj) == 0:
+            print(f"WARNING: {target} not resolved by SIMBAD")
+            rows.append(row)
+            continue
+        main_id = str(obj["main_id"][0])
+        escaped = main_id.replace("'", "''")
+        res = Simbad.query_tap(
+            'SELECT b.ra, b.dec, b.sp_type, b.otype, b.plx_value, f."filter", f.flux '
+            "FROM basic AS b LEFT JOIN flux AS f ON f.oidref = b.oid "
+            f"WHERE b.main_id = '{escaped}'"
+        ).to_pandas()
+        first = res.iloc[0]
+        row.update(main_id=main_id, ra=first["ra"], dec=first["dec"],
+                   sp_type=first["sp_type"], otype=first["otype"],
+                   plx=first["plx_value"])
+        for band, flux in zip(res["filter"], res["flux"]):
+            if band in ("U", "B", "V", "R", "G", "J"):
+                row[band] = flux
+        rows.append(row)
+
+    return rows
+
+
+def _query_hipparcos(targets):
+    """Fallback: position, V, B-V, parallax and type from Hipparcos (I/239)."""
+    from astroquery.vizier import Vizier
+
+    vizier = Vizier(vizier_server="vizier.cfa.harvard.edu",
+                    columns=["HD", "RAICRS", "DEICRS", "Vmag", "B-V", "Plx", "SpType"])
+    rows = []
+    for target in targets:
+        row = {"target": target}
+        res = (vizier.query_constraints(catalog="I/239/hip_main", HD=target[2:])
+               if target.startswith("HD") else [])
+        if len(res) == 0:
+            print(f"WARNING: {target} not found in Hipparcos")
+        else:
+            star = res[0].to_pandas().iloc[0]
+            row.update(ra=star["RAICRS"], dec=star["DEICRS"], V=star["Vmag"],
+                       B=star["Vmag"] + star["B-V"], plx=star["Plx"],
+                       sp_type=star["SpType"])
+        rows.append(row)
+    return rows
+
+
+def _finalize(rows, cache):
+    """Assemble the catalog table, derive B-V and M_V, and cache it."""
+    cat = pd.DataFrame(rows).set_index("target")
+    cat = cat.reindex(columns=["main_id", "ra", "dec", "sp_type", "otype", "plx",
+                               "U", "B", "V", "R", "G", "J"])
+    cat["BV"] = cat["B"] - cat["V"]
+    plx = cat["plx"].where(cat["plx"] > 0)  # mas
+    cat["MV"] = cat["V"] + 5 * np.log10(plx) - 10  # no extinction correction
+    if cache:
+        os.makedirs(os.path.dirname(cache) or ".", exist_ok=True)
+        cat.to_csv(cache)
+    return cat
+
+
+def add_airmass(df, cat):
+    """Add 'airmass', computed from catalog position and DATE-OBS (UTC)."""
+    out = df.copy()
+    coords = SkyCoord(cat.loc[out["target"], "ra"].to_numpy() * u.deg,
+                      cat.loc[out["target"], "dec"].to_numpy() * u.deg)
+    frame = AltAz(obstime=Time(out["date"].to_numpy()), location=PACHON)
+    altaz = coords.transform_to(frame)
+    secz = np.asarray(altaz.secz)
+    out["airmass"] = np.where(np.asarray(altaz.alt.deg) > 5, secz, np.nan)
+    return out
+
+
+def counts_table(df):
+    """Exposures per target and filter, most observed target first."""
+    tab = pd.crosstab(df["target"], df["filt"]).reindex(columns=FILTERS, fill_value=0)
+    return tab.loc[tab.sum(axis=1).sort_values(ascending=False).index]
+
+
+def plot_counts(df):
+    tab = counts_table(df)
+    fig, ax = plt.subplots(figsize=(14, 5))
+    x = np.arange(len(tab))
+    for i, f in enumerate(FILTERS):
+        ax.bar(x + (i - 1) * 0.27, tab[f], 0.27, color=FCOLORS[f], label=f)
+    ax.set_yscale("log")
+    ax.set_ylim(0.8, None)
+    ax.set_xticks(x, tab.index, rotation=90)
+    ax.set_xlim(-0.6, len(tab) - 0.4)
+    ax.set_ylabel("Number of exposures")
+    ax.legend(title="Filter", ncol=3)
+    ax.grid(axis="y", alpha=0.3)
+    fig.tight_layout()
+    return fig
+
+
+def plot_monthly_heatmap(df):
+    """Target x month map of exposure counts (replaces the strip plot)."""
+    order = counts_table(df).index
+    month = df["date"].dt.to_period("M")
+    months = pd.period_range(month.min(), month.max(), freq="M")
+    tab = pd.crosstab(df["target"], month).reindex(index=order, columns=months,
+                                                   fill_value=0)
+    fig, ax = plt.subplots(figsize=(14, 9))
+    data = np.ma.masked_equal(tab.to_numpy(), 0)
+    im = ax.imshow(data, aspect="auto", cmap="viridis",
+                   norm=LogNorm(1, max(tab.to_numpy().max(), 2)),
+                   interpolation="nearest")
+    ax.set_yticks(range(len(order)), order, fontsize=8)
+    ticks = [i for i, m in enumerate(months) if m.month in (1, 7)]
+    ax.set_xticks(ticks, [str(months[i]) for i in ticks])
+    ax.set_xlabel("Month")
+    fig.colorbar(im, ax=ax, label="Exposures per month", pad=0.01)
+    fig.tight_layout()
+    return fig
+
+
+def plot_color_magnitude(df, cat):
+    """Left: apparent V vs B-V (exposure budget). Right: M_V vs B-V (HR)."""
+    n = df["target"].value_counts().reindex(cat.index).fillna(0)
+    size = 25 + 90 * np.log10(n.clip(lower=1))
+    fig, axes = plt.subplots(1, 2, figsize=(14, 6), sharex=True)
+    for ax, col, label in zip(axes, ["V", "MV"], ["V (apparent)", "$M_V$ (absolute)"]):
+        ax.scatter(cat["BV"], cat[col], s=size, c=cat["BV"], cmap=BV_CMAP,
+                   norm=BV_NORM, edgecolor="k", linewidth=0.6)
+        for name in n.nlargest(8).index:
+            if np.isfinite(cat.loc[name, col]) and np.isfinite(cat.loc[name, "BV"]):
+                ax.annotate(name, (cat.loc[name, "BV"], cat.loc[name, col]),
+                            xytext=(5, 5), textcoords="offset points", fontsize=8)
+        ax.set_xlabel("B - V")
+        ax.set_ylabel(label)
+        ax.invert_yaxis()
+        ax.grid(alpha=0.3)
+    missing = cat.index[cat[["BV", "V"]].isna().any(axis=1)]
+    if len(missing):
+        print("Not plotted (no B/V):", ", ".join(missing))
+    fig.tight_layout()
+    return fig
+
+
+def plot_skymap(df, cat):
+    """South polar projection; dashed line = Galactic plane."""
+    n = df["target"].value_counts().reindex(cat.index).fillna(0)
+    rmax = 90 + max(10.0, np.nanmax(cat["dec"]) + 5)
+    fig, ax = plt.subplots(figsize=(8, 8), subplot_kw={"projection": "polar"})
+    sc = ax.scatter(np.radians(cat["ra"]), 90 + cat["dec"],
+                    s=25 + 90 * np.log10(n.clip(lower=1)), c=cat["BV"],
+                    cmap=BV_CMAP, norm=BV_NORM, edgecolor="k", linewidth=0.6,
+                    zorder=3)
+    gal = SkyCoord(l=np.linspace(0, 360, 721) * u.deg, b=np.zeros(721) * u.deg,
+                   frame="galactic").icrs
+    r = np.where(90 + gal.dec.deg <= rmax, 90 + gal.dec.deg, np.nan)
+    ax.plot(gal.ra.rad, r, "k--", lw=0.8, alpha=0.5)
+    if POLAR in cat.index:
+        ax.annotate(POLAR, (np.radians(cat.loc[POLAR, "ra"]), 90 + cat.loc[POLAR, "dec"]),
+                    xytext=(8, 8), textcoords="offset points", fontsize=9)
+    ax.set_theta_zero_location("N")
+    ax.set_theta_direction(-1)
+    ax.set_thetagrids(range(0, 360, 45), [f"{h}h" for h in range(0, 24, 3)])
+    decs = np.array([-60, -30, 0])
+    ax.set_rgrids(90 + decs, [f"{d}°" for d in decs])
+    ax.set_ylim(0, rmax)
+    fig.colorbar(sc, ax=ax, label="B - V", shrink=0.7, pad=0.1)
+    fig.tight_layout()
+    return fig
+
+
+def plot_calspec_spectra(df, cat, wmin=350.0, wmax=1050.0):
+    """CALSPEC spectra normalized at 550 nm, stacked from blue to red."""
+    import getCalspec
+
+    spectra, missing = {}, []
+    for target in df["target"].unique():
+        try:
+            tab = getCalspec.Calspec(target).get_spectrum_table()
+        except (KeyError, RuntimeError, ValueError, OSError):
+            missing.append(target)
+            continue
+        wl = np.asarray(tab["WAVELENGTH"], dtype=float) / 10.0  # Angstrom -> nm
+        fl = np.asarray(tab["FLUX"], dtype=float)
+        sel = (wl >= wmin) & (wl <= wmax)
+        ref = np.nanmedian(fl[(wl > 545) & (wl < 555)])
+        spectra[target] = (wl[sel], fl[sel] / ref)
+    print(f"CALSPEC spectra: {len(spectra)}; not found: {', '.join(missing) or 'none'}")
+
+    color = cat["BV"].reindex(list(spectra)).sort_values()
+    fig, ax = plt.subplots(figsize=(10, 12))
+    step = 0.35  # vertical offset in dex
+    for i, (target, bv) in enumerate(color.items()):
+        wl, fl = spectra[target]
+        offset = -i * step
+        with np.errstate(invalid="ignore", divide="ignore"):
+            y = np.log10(fl) + offset
+        c = BV_CMAP(BV_NORM(bv)) if np.isfinite(bv) else "gray"
+        ax.plot(wl, y, color=c, lw=0.8)
+        ax.text(wmax + 8, offset, target, fontsize=8, va="center")
+    ax.axvline(550, color="red", ls="--", lw=1)
+    ax.text(555, 0.98, "OG550 cut-on", color="red", fontsize=9, va="top",
+            transform=ax.get_xaxis_transform())
+    ax.axvspan(wmin, 600, color="blue", alpha=0.05)
+    ax.text(wmin + 5, 0.98, "BG40 (approx.)", color="blue", fontsize=9, va="top",
+            transform=ax.get_xaxis_transform())
+    ax.set_xlim(wmin, wmax)
+    ax.set_xlabel("Wavelength [nm]")
+    ax.set_ylabel(r"$\log_{10}(F_\lambda / F_{550})$ + offset")
+    ax.set_yticks([])
+    fig.tight_layout()
+    return fig
+
+
+def plot_airmass_strategy(df):
+    """Airmass coverage: polar standard vs other targets, and per night."""
+    d = df.dropna(subset=["airmass"])
+    is_polar = d["target"] == POLAR
+    fig, (ax1, ax2) = plt.subplots(1, 2, figsize=(14, 5),
+                                   gridspec_kw={"width_ratios": [1, 1.3]})
+    bins = np.linspace(1.0, 2.5, 61)
+    ax1.hist([d.loc[~is_polar, "airmass"], d.loc[is_polar, "airmass"]], bins=bins,
+             stacked=True, color=["0.6", "darkorange"],
+             label=["other targets", POLAR])
+    ax1.set_yscale("log")
+    ax1.set_xlabel("Airmass")
+    ax1.set_ylabel("Number of exposures")
+    ax1.legend()
+
+    # Airmass lever arm (max - min) available within each night
+    g = d.assign(polar=is_polar).groupby("night")
+    lever = g["airmass"].max() - g["airmass"].min()
+    has_polar = g["polar"].any()
+    bins = np.linspace(0, max(1.5, lever.max()), 31)
+    ax2.hist([lever[~has_polar], lever[has_polar]], bins=bins, stacked=True,
+             color=["0.6", "darkorange"],
+             label=[f"nights without {POLAR}", f"nights with {POLAR}"])
+    ax2.set_xlabel("Airmass range covered in a night")
+    ax2.set_ylabel("Number of nights")
+    ax2.legend()
+    fig.tight_layout()
+    return fig
+
+
+def nightly_summary(df):
+    """Key numbers to quote in the paper."""
+    g = df.groupby("night")
+    polar_nights = g["target"].apply(lambda s: (s == POLAR).any())
+    all_filters = g["filt"].nunique() == len(FILTERS)
+    return pd.Series({
+        "nights": g.ngroups,
+        "exposures": len(df),
+        "distinct targets": df["target"].nunique(),
+        "median targets per night": g["target"].nunique().median(),
+        "median exposures per night": g.size().median(),
+        f"fraction of nights with {POLAR}": polar_nights.mean(),
+        "fraction of nights with all 3 filters": all_filters.mean(),
+    })
