@@ -126,6 +126,9 @@ DCCDMAXFIG = 190.0
 DCCDMINCUT = 186.7
 DCCDMAXCUT = 188.0
 CHI2CUT = 50.
+# Apply CHI2_FIT < CHI2CUT in the shift_x notebooks (X001, X002, X003).
+# The getSelectionCut* functions below (PWV analysis) do not use this flag.
+FLAG_CHI2CUT = False
 EXPTIMECUT = 20.0     # NB : all exposures are 30 s in the 2026 merged files
 PWVMINCUT = 0.
 PWVMAXCUT = 20.
