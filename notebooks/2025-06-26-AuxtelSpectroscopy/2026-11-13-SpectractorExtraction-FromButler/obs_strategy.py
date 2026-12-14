@@ -16,6 +16,7 @@ import pandas as pd
 from astropy.coordinates import AltAz, EarthLocation, SkyCoord
 from astropy.time import Time
 from matplotlib.colors import LogNorm, Normalize
+from matplotlib.patheffects import withStroke
 
 FILTERS = ["empty", "BG40", "OG550"]
 FCOLORS = {"empty": "green", "BG40": "blue", "OG550": "red"}
@@ -255,6 +256,7 @@ def plot_calspec_spectra(df, cat, wmin=350.0, wmax=1050.0):
     import getCalspec
 
     spectra, missing = {}, []
+    # import spectra from getCalspec
     for target in df["target"].unique():
         try:
             tab = getCalspec.Calspec(target).get_spectrum_table()
@@ -269,7 +271,9 @@ def plot_calspec_spectra(df, cat, wmin=350.0, wmax=1050.0):
     print(f"CALSPEC spectra: {len(spectra)}; not found: {', '.join(missing) or 'none'}")
 
     color = cat["BV"].reindex(list(spectra)).sort_values()
-    fig, ax = plt.subplots(figsize=(10, 12))
+
+    # create the figure
+    fig, ax = plt.subplots(figsize=(10, 10))
     step = 0.35  # vertical offset in dex
     for i, (target, bv) in enumerate(color.items()):
         wl, fl = spectra[target]
@@ -278,16 +282,22 @@ def plot_calspec_spectra(df, cat, wmin=350.0, wmax=1050.0):
             y = np.log10(fl) + offset
         c = BV_CMAP(BV_NORM(bv)) if np.isfinite(bv) else "gray"
         ax.plot(wl, y, color=c, lw=0.8)
-        ax.text(wmax + 8, offset, target, fontsize=8, va="center")
+        # Label in front of the red end of the curve, with the same colour
+        end = (wl > wl[-1] - 20) & np.isfinite(y)
+        ax.text(wl[-1] + 8, np.median(y[end]) if end.any() else offset, target,
+                #color=c, fontsize=8, fontweight="bold", va="center",
+                color=c, fontsize=14, fontweight="bold", va="center",
+                #path_effects=[withStroke(linewidth=1.2, foreground="0.35")])
+               )
     ax.axvline(550, color="red", ls="--", lw=1)
-    ax.text(555, 0.98, "OG550 cut-on", color="red", fontsize=9, va="top",
+    ax.text(555, 0.98, "OG550 cut-on", color="red", fontsize=16, va="top",
             transform=ax.get_xaxis_transform())
     ax.axvspan(wmin, 600, color="blue", alpha=0.05)
-    ax.text(wmin + 5, 0.98, "BG40 (approx.)", color="blue", fontsize=9, va="top",
+    ax.text(wmin + 5, 0.98, "BG40 (approx.)", color="blue", fontsize=16, va="top",
             transform=ax.get_xaxis_transform())
     ax.set_xlim(wmin, wmax)
-    ax.set_xlabel("Wavelength [nm]")
-    ax.set_ylabel(r"$\log_{10}(F_\lambda / F_{550})$ + offset")
+    ax.set_xlabel("Wavelength [nm]",fontsize=18)
+    ax.set_ylabel(r"$\log_{10}(F_\lambda / F_{550})$ + offset",fontsize=18)
     ax.set_yticks([])
     fig.tight_layout()
     return fig
