@@ -27,6 +27,31 @@ PACHON = EarthLocation(lat=-30.2446 * u.deg, lon=-70.7494 * u.deg, height=2663 *
 BV_NORM = Normalize(-0.35, 1.0)
 BV_CMAP = plt.cm.RdYlBu_r
 
+# see https://matplotlib.org/3.1.0/gallery/lines_bars_and_markers/linestyles.html
+linestyle_str = [
+     ('solid', 'solid'),      # Same as (0, ()) or '-'
+     ('dotted', 'dotted'),    # Same as (0, (1, 1)) or '.'
+     ('dashed', 'dashed'),    # Same as '--'
+     ('dashdot', 'dashdot')]  # Same as '-.'
+
+linestyle_tuple = [
+     ('loosely dotted',        (0, (1, 10))),
+     ('dotted',                (0, (1, 1))),
+     ('densely dotted',        (0, (1, 1))),
+
+     ('loosely dashed',        (0, (5, 10))),
+     ('dashed',                (0, (5, 5))),
+     ('densely dashed',        (0, (5, 1))),
+
+     ('loosely dashdotted',    (0, (3, 10, 1, 10))),
+     ('dashdotted',            (0, (3, 5, 1, 5))),
+     ('densely dashdotted',    (0, (3, 1, 1, 1))),
+
+     ('dashdotdotted',         (0, (3, 5, 1, 5, 1, 5))),
+     ('loosely dashdotdotted', (0, (3, 10, 1, 10, 1, 10))),
+     ('densely dashdotdotted', (0, (3, 1, 1, 1, 1, 1)))]
+
+
 
 def normalize_target(name):
     """Merge spelling variants, e.g. 'HD 38666' / 'HD038666' -> 'HD38666'."""
@@ -243,7 +268,7 @@ def plot_monthly_heatmap(df):
     im = ax.imshow(data, aspect="auto", cmap="viridis",
                    norm=LogNorm(1, max(tab.to_numpy().max(), 2)),
                    interpolation="nearest")
-    ax.set_yticks(range(len(order)), order, fontsize=8)
+    ax.set_yticks(range(len(order)), order, fontsize=12)
     ticks = [i for i, m in enumerate(months) if m.month in (1, 7)]
     ax.set_xticks(ticks, [str(months[i]) for i in ticks])
     ax.set_xlabel("Month")
@@ -302,7 +327,7 @@ def plot_skymap(df, cat):
     return fig
 
 
-def plot_skymap_skyproj(df, cat, projection="mcbryde", nlabels=8, dec_max=20.0):
+def plot_skymap_skyproj(df, cat, projection="mcbryde", nlabels=20, dec_max=20.0):
     """Southern sky (dec <= dec_max) with skyproj: 'mcbryde' or 'laea' (south pole)."""
     import skyproj
     from matplotlib.transforms import IdentityTransform
@@ -317,7 +342,7 @@ def plot_skymap_skyproj(df, cat, projection="mcbryde", nlabels=8, dec_max=20.0):
     cmap = BV_CMAP.copy()
     cmap.set_bad("0.6")  # targets without B-V
 
-    fig, ax = plt.subplots(figsize=(12, 8) if projection == "mcbryde" else (8, 8))
+    fig, ax = plt.subplots(figsize=(12, 8) if projection == "mcbryde" else (12,8))
     if projection == "mcbryde":
         sp = skyproj.McBrydeSkyproj(ax=ax, lon_0=0.0, extent=[0, 360, -90, dec_max])
     else:
@@ -326,10 +351,19 @@ def plot_skymap_skyproj(df, cat, projection="mcbryde", nlabels=8, dec_max=20.0):
         # set_extent() with lon/lat would crop it; this relies on skyproj internals.
         lon = np.linspace(0.0, 360.0, 361)
         ring = sp._ax.projection.transform_points(lon, np.full_like(lon, dec_max))
-        r = 1.15 * np.abs(ring).max()
+        r = 1.03 * np.abs(ring).max()
+        #r = 1.3 * np.abs(ring).max()
         sp._ax.set_extent([-r, r, -r, r], lonlat=False)
         sp._extent_xy = sp._ax.get_extent(lonlat=False)
         sp._draw_bounds()
+        # Replace the border tick labels by labels drawn inside the disc
+        sp._ax._ticklabels_visibility = dict.fromkeys(("left", "right", "top", "bottom"), False)
+        for h in range(0, 24, 2):
+            sp._ax.text(15.0 * h, dec_max - 7.0, f"{h}h", ha="center", va="center",
+                        fontsize=9, color="0.3")
+        for dec in (-60, -30, 0):
+            sp._ax.text(195.0, dec + 2.0, f"{dec}°", ha="center", va="bottom",
+                        fontsize=9, color="0.3")
     sp.draw_milky_way(width=10, label="Galactic plane")
     sc = sp.ax.scatter(cat["ra"].to_numpy(), cat["dec"].to_numpy(),
                        s=25 + 90 * np.log10(n.clip(lower=1).to_numpy()),
@@ -342,19 +376,23 @@ def plot_skymap_skyproj(df, cat, projection="mcbryde", nlabels=8, dec_max=20.0):
         labelled.append(POLAR)
     for name in labelled:
         sp.ax.text(cat.loc[name, "ra"], cat.loc[name, "dec"] + 4, name,
-                   fontsize=8, ha="center", va="bottom", zorder=11)
-    sp.ax.legend(loc="lower right")
+                   fontsize=10, ha="center", va="bottom", zorder=11)
+    sp.ax.legend(loc="upper left", fontsize=10)
     fig.colorbar(sc, ax=sp.ax, label="B - V", shrink=0.6, pad=0.08)
     return fig
 
 
-def plot_calspec_spectra(df, cat, wmin=350.0, wmax=1050.0):
-    """CALSPEC spectra normalized at 550 nm, stacked from blue to red."""
+def plot_calspec_spectra(df, cat, wmin=350.0, wmax=1050.0, nobs_min=1000):
+    """CALSPEC spectra normalized at 550 nm, stacked from blue to red.
+
+    Only targets with more than ``nobs_min`` exposures (all filters) are shown.
+    """
     import getCalspec
 
+    counts = df["target"].value_counts()
     spectra, missing = {}, []
     # import spectra from getCalspec
-    for target in df["target"].unique():
+    for target in counts[counts > nobs_min].index:
         try:
             tab = getCalspec.Calspec(target).get_spectrum_table()
         except (KeyError, RuntimeError, ValueError, OSError):
@@ -365,21 +403,25 @@ def plot_calspec_spectra(df, cat, wmin=350.0, wmax=1050.0):
         sel = (wl >= wmin) & (wl <= wmax)
         ref = np.nanmedian(fl[(wl > 545) & (wl < 555)])
         spectra[target] = (wl[sel], fl[sel] / ref)
-    print(f"CALSPEC spectra: {len(spectra)}; not found: {', '.join(missing) or 'none'}")
+    print(f"CALSPEC spectra: {len(spectra)} (targets with more than {nobs_min} exposures); "
+          f"not found: {', '.join(missing) or 'none'}")
 
-    counts = df["target"].value_counts()
     color = cat["BV"].reindex(list(spectra)).sort_values()
 
     # create the figure
     fig, ax = plt.subplots(figsize=(10, 10))
-    step = 0.35  # vertical offset in dex
+    #step = 0.35  # vertical offset in dex
+    step = 0.3  # vertical offset in dex
     for i, (target, bv) in enumerate(color.items()):
         wl, fl = spectra[target]
         offset = -i * step
         with np.errstate(invalid="ignore", divide="ignore"):
             y = np.log10(fl) + offset
         c = BV_CMAP(BV_NORM(bv)) if np.isfinite(bv) else "gray"
-        ax.plot(wl, y, color=c, lw=0.8)
+        ax.plot(wl, y, color=c, lw=2.0)
+        #ax.plot(wl, y, color="black", linestyle=linestyle_tuple['loosely dotted'], linewidth=1.5)
+
+        
         # Label in front of the red end of the curve, with the same colour
         end = (wl > wl[-1] - 20) & np.isfinite(y)
         ax.text(wl[-1] + 8, np.median(y[end]) if end.any() else offset,
@@ -398,7 +440,11 @@ def plot_calspec_spectra(df, cat, wmin=350.0, wmax=1050.0):
     ax.set_xlabel("Wavelength [nm]",fontsize=18)
     ax.set_ylabel(r"$\log_{10}(F_\lambda / F_{550})$ + offset",fontsize=18)
     ax.set_yticks([])
-    ax.set_title("Label: target (number of exposures)", fontsize=14)
+    #ax.set_title("Label: target (number of exposures)" +
+    #             (f", targets with more than {nobs_min} exposures" if nobs_min else ""),
+    #             fontsize=14)
+    ax.set_title((f"Spectra from targets with more than {nobs_min} exposures" if nobs_min else ""),
+                 fontsize=14)
     fig.tight_layout()
     return fig
 
@@ -431,6 +477,22 @@ def plot_airmass_strategy(df):
     ax2.legend()
     fig.tight_layout()
     return fig
+
+def plot_airmass_strategy_oneplot(df):
+    """Airmass coverage: polar standard vs other targets, and per night."""
+    d = df.dropna(subset=["airmass"])
+    is_polar = d["target"] == POLAR
+    fig, ax = plt.subplots(1, 1, figsize=(6, 4))
+    bins = np.linspace(1.0, 2.5, 61)
+    ax.hist([d.loc[~is_polar, "airmass"], d.loc[is_polar, "airmass"]], bins=bins,
+             stacked=True, color=["0.6", "darkorange"],
+             label=["other targets", POLAR])
+    ax.set_yscale("log")
+    ax.set_xlabel("Airmass")
+    ax.set_ylabel("Number of exposures")
+    ax.legend()
+    return fig
+
 
 
 def nightly_summary(df):
