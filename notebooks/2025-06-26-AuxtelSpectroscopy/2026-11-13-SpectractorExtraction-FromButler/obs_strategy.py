@@ -21,6 +21,8 @@ from matplotlib.patheffects import withStroke
 FILTERS = ["empty", "BG40", "OG550"]
 FCOLORS = {"empty": "green", "BG40": "blue", "OG550": "red"}
 POLAR = "HD185975"  # CALSPEC standard close to the south celestial pole
+# Known typos in the TARGET header; the recorded RA/DEC match the corrected name.
+TARGET_ALIASES = {"HD160760": "HD167060"}
 PACHON = EarthLocation(lat=-30.2446 * u.deg, lon=-70.7494 * u.deg, height=2663 * u.m)
 BV_NORM = Normalize(-0.35, 1.0)
 BV_CMAP = plt.cm.RdYlBu_r
@@ -30,7 +32,56 @@ def normalize_target(name):
     """Merge spelling variants, e.g. 'HD 38666' / 'HD038666' -> 'HD38666'."""
     s = str(name).strip().replace(" ", "")
     m = re.fullmatch(r"HD0*(\d+)", s, flags=re.IGNORECASE)
-    return f"HD{m.group(1)}" if m else s
+    s = f"HD{m.group(1)}" if m else s
+    return TARGET_ALIASES.get(s, s)
+
+
+def check_pointing(df, cat, max_sep_deg=0.2):
+    """Compare recorded RA/DEC (median per target) with catalog positions.
+
+    Returns the targets whose pointing is farther than max_sep_deg from the
+    catalog position, which flags mislabelled TARGET names.
+    """
+    rec = df.groupby("target")[["RA", "DEC"]].median()
+    rec = rec.join(cat[["ra", "dec"]]).dropna()
+    sep = SkyCoord(rec["RA"].to_numpy() * u.deg, rec["DEC"].to_numpy() * u.deg).separation(
+        SkyCoord(rec["ra"].to_numpy() * u.deg, rec["dec"].to_numpy() * u.deg))
+    rec["sep_deg"] = sep.deg
+    bad = rec[rec["sep_deg"] > max_sep_deg]
+    print(f"Pointing check: {len(bad)} / {len(rec)} targets farther than {max_sep_deg} deg")
+    return bad
+
+
+def relabel_by_pointing(df, cat, max_sep_deg=0.2):
+    """Fix mislabelled TARGET names row by row from the recorded RA/DEC.
+
+    A row is relabelled when it points farther than max_sep_deg from the
+    catalog position of its own target, but within max_sep_deg of another
+    target of the catalog. The true target must therefore be in the catalog.
+    """
+    out = df.copy()
+    known = cat.dropna(subset=["ra", "dec"])
+    ok = np.isfinite(out["RA"]) & np.isfinite(out["DEC"]) & out["target"].isin(known.index)
+    sub = out[ok]
+    rows = SkyCoord(sub["RA"].to_numpy() * u.deg, sub["DEC"].to_numpy() * u.deg)
+    ref = SkyCoord(known["ra"].to_numpy() * u.deg, known["dec"].to_numpy() * u.deg)
+    idx, sep_near, _ = rows.match_to_catalog_sky(ref)
+    nearest = known.index.to_numpy()[idx]
+    own = known.loc[sub["target"], ["ra", "dec"]]
+    sep_own = rows.separation(SkyCoord(own["ra"].to_numpy() * u.deg,
+                                       own["dec"].to_numpy() * u.deg))
+    wrong = (sep_own.deg > max_sep_deg) & (sep_near.deg < max_sep_deg)
+    wrong &= nearest != sub["target"].to_numpy()
+    changed = sub.index[wrong]
+    if len(changed):
+        summary = pd.DataFrame({"old": out.loc[changed, "target"].to_numpy(),
+                                "new": nearest[wrong]}).value_counts()
+        print("Relabelled exposures (old, new):")
+        print(summary.to_string())
+    else:
+        print("No exposure relabelled")
+    out.loc[changed, "target"] = nearest[wrong]
+    return out
 
 
 def simbad_name(target):
@@ -266,12 +317,19 @@ def plot_skymap_skyproj(df, cat, projection="mcbryde", nlabels=8, dec_max=20.0):
     cmap = BV_CMAP.copy()
     cmap.set_bad("0.6")  # targets without B-V
 
-    fig, ax = plt.subplots(figsize=(12, 8) if projection == "mcbryde" else (10, 10))
+    fig, ax = plt.subplots(figsize=(12, 8) if projection == "mcbryde" else (8, 8))
     if projection == "mcbryde":
         sp = skyproj.McBrydeSkyproj(ax=ax, lon_0=0.0, extent=[0, 360, -90, dec_max])
     else:
         sp = skyproj.LaeaSkyproj(ax=ax, lat_0=-90.0)
-        sp.set_extent([0, 360, -90, dec_max])
+        # Square window (projected coordinates) enclosing the dec <= dec_max disc.
+        # set_extent() with lon/lat would crop it; this relies on skyproj internals.
+        lon = np.linspace(0.0, 360.0, 361)
+        ring = sp._ax.projection.transform_points(lon, np.full_like(lon, dec_max))
+        r = 1.15 * np.abs(ring).max()
+        sp._ax.set_extent([-r, r, -r, r], lonlat=False)
+        sp._extent_xy = sp._ax.get_extent(lonlat=False)
+        sp._draw_bounds()
     sp.draw_milky_way(width=10, label="Galactic plane")
     sc = sp.ax.scatter(cat["ra"].to_numpy(), cat["dec"].to_numpy(),
                        s=25 + 90 * np.log10(n.clip(lower=1).to_numpy()),
@@ -309,6 +367,7 @@ def plot_calspec_spectra(df, cat, wmin=350.0, wmax=1050.0):
         spectra[target] = (wl[sel], fl[sel] / ref)
     print(f"CALSPEC spectra: {len(spectra)}; not found: {', '.join(missing) or 'none'}")
 
+    counts = df["target"].value_counts()
     color = cat["BV"].reindex(list(spectra)).sort_values()
 
     # create the figure
@@ -323,7 +382,8 @@ def plot_calspec_spectra(df, cat, wmin=350.0, wmax=1050.0):
         ax.plot(wl, y, color=c, lw=0.8)
         # Label in front of the red end of the curve, with the same colour
         end = (wl > wl[-1] - 20) & np.isfinite(y)
-        ax.text(wl[-1] + 8, np.median(y[end]) if end.any() else offset, target,
+        ax.text(wl[-1] + 8, np.median(y[end]) if end.any() else offset,
+                f"{target} ({counts.get(target, 0)})",
                 #color=c, fontsize=8, fontweight="bold", va="center",
                 color=c, fontsize=14, fontweight="bold", va="center",
                 #path_effects=[withStroke(linewidth=1.2, foreground="0.35")])
@@ -338,6 +398,7 @@ def plot_calspec_spectra(df, cat, wmin=350.0, wmax=1050.0):
     ax.set_xlabel("Wavelength [nm]",fontsize=18)
     ax.set_ylabel(r"$\log_{10}(F_\lambda / F_{550})$ + offset",fontsize=18)
     ax.set_yticks([])
+    ax.set_title("Label: target (number of exposures)", fontsize=14)
     fig.tight_layout()
     return fig
 
