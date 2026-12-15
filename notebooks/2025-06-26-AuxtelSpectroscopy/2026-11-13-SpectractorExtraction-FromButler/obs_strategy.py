@@ -390,7 +390,8 @@ def plot_skymap_skyproj(df, cat, projection="mcbryde", nlabels=20, dec_max=20.0,
     for name in labelled:
         sp.ax.text(cat.loc[name, "ra"]+2, cat.loc[name, "dec"] + 4, name,
                    fontsize=8, ha="center", va="bottom", zorder=11)
-    fig.colorbar(sc, ax=sp.ax, label="B - V", shrink=0.6, pad=0.08)
+    #fig.colorbar(sc, ax=sp.ax, label="B - V", shrink=0.6, pad=0.08)
+    fig.colorbar(sc, ax=sp.ax, label="B - V", shrink=0.8, pad=0.05)
     # Legends: inside the corners for the polar view, below the map for McBryde
     if projection == "mcbryde":
         # Anchor the legends just under the x label, whatever the font sizes
@@ -443,7 +444,8 @@ def plot_calspec_spectra(df, cat, wmin=350.0, wmax=1050.0, nobs_min=1000):
     color = cat["BV"].reindex(list(spectra)).sort_values()
 
     # create the figure; height grows with the number of stacked spectra
-    fig, ax = plt.subplots(figsize=(10, max(4.0, min(9.0, 1.5 + 0.45 * len(spectra)))))
+    #fig, ax = plt.subplots(figsize=(7, max(4.0, min(9.0, 1.5 + 0.45 * len(spectra)))))
+    fig, ax = plt.subplots(figsize=(7, max(4.0, min(9.0, 1.2 + 0.4 * len(spectra)))))
     #step = 0.35  # vertical offset in dex
     step = 0.3  # vertical offset in dex
     for i, (target, bv) in enumerate(color.items()):
@@ -457,13 +459,33 @@ def plot_calspec_spectra(df, cat, wmin=350.0, wmax=1050.0, nobs_min=1000):
 
         
         # Label in front of the red end of the curve, with the same colour
-        end = (wl > wl[-1] - 20) & np.isfinite(y)
-        ax.text(wl[-1] + 8, np.median(y[end]) if end.any() else offset,
-                f"{target} ({counts.get(target, 0)})",
-                #color=c, fontsize=8, fontweight="bold", va="center",
-                color=c, fontsize=10, fontweight="bold", va="center",
+        #end = (wl > wl[-1] - 20) & np.isfinite(y)
+        #ax.text(wl[-1] + 8, np.median(y[end]) if end.any() else offset,
+        #        f"{target} ({counts.get(target, 0)})",
+        #        #color=c, fontsize=8, fontweight="bold", va="center",
+        #        color=c, fontsize=10, fontweight="bold", va="center",
                 #path_effects=[withStroke(linewidth=1.2, foreground="0.35")])
-               )
+        #       )
+
+        end = (wl > wl[-1] - 250) & np.isfinite(y)
+        ax.text(
+            wmax - 10,
+            np.median(y[end]) if end.any() else offset,
+            f"{target} ({counts.get(target, 0)})",
+            color=c,
+            fontsize=10,
+            fontweight="bold",
+            va="center",
+            ha="right",
+            bbox=dict(
+                facecolor="white",
+                alpha=0.65,
+                edgecolor="none",
+                boxstyle="round,pad=0.25"
+                ),
+            zorder=10
+            )
+        
     ax.axvline(550, color="red", ls="--", lw=1)
     ax.text(555, 0.98, "OG550 cut-on", color="red", fontsize=16, va="top",
             transform=ax.get_xaxis_transform())
@@ -536,7 +558,7 @@ def plot_calspec_normalized(df, cat, wmin=350.0, wmax=1050.0, nobs_min=0, nlabel
     ax.set_xlabel("Wavelength [nm]", fontsize=16)
     ax.set_ylabel(r"$F_\lambda / F_{550}$", fontsize=16)
     ax.grid(alpha=0.3)
-    fig.colorbar(ScalarMappable(norm=BV_NORM, cmap=BV_CMAP), ax=ax, label="B - V", pad=0.15)
+    fig.colorbar(ScalarMappable(norm=BV_NORM, cmap=BV_CMAP), ax=ax, label="B - V", pad=0.11)
     ax.set_title((f"Spectra from targets with more than {nobs_min} exposures" if nobs_min else ""),
                  fontsize=14)
     fig.tight_layout()
