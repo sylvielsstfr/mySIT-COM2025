@@ -251,6 +251,45 @@ def plot_skymap(df, cat):
     return fig
 
 
+def plot_skymap_skyproj(df, cat, projection="mcbryde", nlabels=8, dec_max=20.0):
+    """Southern sky (dec <= dec_max) with skyproj: 'mcbryde' or 'laea' (south pole)."""
+    import skyproj
+    from matplotlib.transforms import IdentityTransform
+
+    cat = cat.dropna(subset=["ra", "dec"])
+    north = cat[cat["dec"] > dec_max]
+    if len(north):
+        print(f"Not shown (dec > {dec_max}):",
+              ", ".join(f"{t} ({d:+.1f})" for t, d in north["dec"].items()))
+    cat = cat[cat["dec"] <= dec_max]
+    n = df["target"].value_counts().reindex(cat.index).fillna(0)
+    cmap = BV_CMAP.copy()
+    cmap.set_bad("0.6")  # targets without B-V
+
+    fig, ax = plt.subplots(figsize=(12, 8) if projection == "mcbryde" else (10, 10))
+    if projection == "mcbryde":
+        sp = skyproj.McBrydeSkyproj(ax=ax, lon_0=0.0, extent=[0, 360, -90, dec_max])
+    else:
+        sp = skyproj.LaeaSkyproj(ax=ax, lat_0=-90.0)
+        sp.set_extent([0, 360, -90, dec_max])
+    sp.draw_milky_way(width=10, label="Galactic plane")
+    sc = sp.ax.scatter(cat["ra"].to_numpy(), cat["dec"].to_numpy(),
+                       s=25 + 90 * np.log10(n.clip(lower=1).to_numpy()),
+                       c=cat["BV"].to_numpy(dtype=float), cmap=cmap, norm=BV_NORM,
+                       edgecolors="k", linewidths=0.6, plotnonfinite=True,
+                       zorder=10, clip_on=False)
+    sc.set_transform(IdentityTransform())  # project positions, not marker shapes
+    labelled = list(n.nlargest(nlabels).index)
+    if POLAR in cat.index and POLAR not in labelled:
+        labelled.append(POLAR)
+    for name in labelled:
+        sp.ax.text(cat.loc[name, "ra"], cat.loc[name, "dec"] + 4, name,
+                   fontsize=8, ha="center", va="bottom", zorder=11)
+    sp.ax.legend(loc="lower right")
+    fig.colorbar(sc, ax=sp.ax, label="B - V", shrink=0.6, pad=0.08)
+    return fig
+
+
 def plot_calspec_spectra(df, cat, wmin=350.0, wmax=1050.0):
     """CALSPEC spectra normalized at 550 nm, stacked from blue to red."""
     import getCalspec
