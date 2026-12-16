@@ -53,6 +53,13 @@ linestyle_tuple = [
      ('densely dashdotdotted', (0, (3, 1, 1, 1, 1, 1)))]
 
 
+# Hydrogen Balmer lines
+balmer_lines = {
+        r"H$\alpha$": 656.28,
+        r"H$\beta$": 486.13,
+        r"H$\gamma$": 434.05,
+        r"H$\delta$": 410.17,
+    }
 
 def normalize_target(name):
     """Merge spelling variants, e.g. 'HD 38666' / 'HD038666' -> 'HD38666'."""
@@ -301,7 +308,7 @@ def plot_color_magnitude(df, cat):
     return fig
 
 
-def plot_skymap(df, cat, nlabels=20, size_range=(5.0, 300.0)):
+def plot_skymap(df, cat, nlabels=20, size_range=(1.0, 300.0)):
     """South polar projection; dashed line = Galactic plane.
 
     Same target labelling and B-V colour map as plot_skymap_skyproj: the ``nlabels``
@@ -348,16 +355,17 @@ def plot_skymap(df, cat, nlabels=20, size_range=(5.0, 300.0)):
     refs = [k for k in (10, 100, 1000, 10000) if k <= nmax]
     size_handles = [Line2D([], [], marker="o", ls="", mfc="0.85", mec="k", mew=0.6,
                            ms=np.sqrt(area(k)), label=f"{k}") for k in refs]
-    ax.legend(handles=size_handles, title="Observations", loc="lower left", fontsize=8,
-              title_fontsize=8, labelspacing=1.2, borderpad=0.5)
-    fig.colorbar(sc, ax=ax, label="B - V", shrink=0.7, pad=0.1)
+    ax.legend(handles=size_handles, title="Observations", loc="lower left", fontsize=10,
+              title_fontsize=10, labelspacing=1.2, borderpad=0.08)
+    ax.set_title("Targets skymap",fontsize=16,y = 1.05)
+    fig.colorbar(sc, ax=ax, label="B - V", shrink=0.7, pad=0.06)
     fig.tight_layout()
     return fig
 
 
 def plot_skymap_skyproj(df, cat, projection="mcbryde", nlabels=20, dec_max=20.0,
                         #size_range=(10.0, 150.0)):
-                        size_range=(5.0, 300.0)):
+                        size_range=(1.0, 300.0)):
     """Southern sky (dec <= dec_max) with skyproj: 'mcbryde' or 'laea' (south pole).
 
     Marker area grows linearly with log10(number of exposures), from size_range[0]
@@ -514,7 +522,7 @@ def plot_calspec_spectra(df, cat, wmin=350.0, wmax=1050.0, nobs_min=1000):
             )
         
     ax.axvline(550, color="red", ls="--", lw=1)
-    ax.text(555, 0.98, "OG550 cut-on", color="red", fontsize=16, va="top",
+    ax.text(555, 0.98, "OG550 cut", color="red", fontsize=16, va="top",
             transform=ax.get_xaxis_transform())
     ax.axvspan(wmin, 600, color="blue", alpha=0.05)
     ax.text(wmin + 5, 0.98, "BG40 (approx.)", color="blue", fontsize=16, va="top",
@@ -528,6 +536,18 @@ def plot_calspec_spectra(df, cat, wmin=350.0, wmax=1050.0, nobs_min=1000):
     #             fontsize=14)
     ax.set_title((f"Spectra from targets with more than {nobs_min} exposures" if nobs_min else ""),
                  fontsize=14)
+
+    for label, wavelength in balmer_lines.items():
+        if wmin <= wavelength <= wmax:
+            ax.axvline(wavelength, color="black", ls=":", lw=1.2, alpha=0.8)
+            ax.text(
+                wavelength, 0.02, label,
+                transform=ax.get_xaxis_transform(),
+                ha="center", va="bottom",
+                fontsize=10, color="black",
+                rotation=0
+            )
+    
     fig.tight_layout()
     return fig
 
@@ -556,7 +576,7 @@ def plot_calspec_normalized(df, cat, wmin=350.0, wmax=1050.0, nobs_min=0, nlabel
     print(f"CALSPEC spectra: {len(spectra)} (targets with more than {nobs_min} exposures)")
     bv = cat["BV"].reindex(list(spectra))
 
-    fig, ax = plt.subplots(figsize=(10, 6))
+    fig, ax = plt.subplots(figsize=(8.3, 6))
     for target in counts.index[::-1]:  # most observed drawn last, on top
         if target not in spectra:
             continue
@@ -576,7 +596,7 @@ def plot_calspec_normalized(df, cat, wmin=350.0, wmax=1050.0, nobs_min=0, nlabel
                     fontweight="bold", va="center")
     ax.set_yscale("log")
     ax.axvline(550, color="red", ls="--", lw=1)
-    ax.text(555, 0.98, "OG550 cut-on", color="red", fontsize=14, va="top",
+    ax.text(555, 0.98, "OG550 cut", color="red", fontsize=14, va="top",
             transform=ax.get_xaxis_transform())
     ax.axvspan(wmin, 600, color="blue", alpha=0.05)
     ax.text(wmin + 5, 0.98, "BG40 (approx.)", color="blue", fontsize=14, va="top",
@@ -585,9 +605,20 @@ def plot_calspec_normalized(df, cat, wmin=350.0, wmax=1050.0, nobs_min=0, nlabel
     ax.set_xlabel("Wavelength [nm]", fontsize=16)
     ax.set_ylabel(r"$F_\lambda / F_{550}$", fontsize=16)
     ax.grid(alpha=0.3)
-    fig.colorbar(ScalarMappable(norm=BV_NORM, cmap=BV_CMAP), ax=ax, label="B - V", pad=0.11)
+    fig.colorbar(ScalarMappable(norm=BV_NORM, cmap=BV_CMAP), ax=ax, label="B - V", pad=0.12)
     ax.set_title((f"Spectra from targets with more than {nobs_min} exposures" if nobs_min else ""),
                  fontsize=14)
+
+    for label, wavelength in balmer_lines.items():
+        if wmin <= wavelength <= wmax:
+            ax.axvline(wavelength, color="black", ls=":", lw=1.2, alpha=0.8)
+            ax.text(
+                wavelength, 0.02, label,
+                transform=ax.get_xaxis_transform(),
+                ha="center", va="bottom",
+                fontsize=10, color="black",
+                rotation=0
+            )
     fig.tight_layout()
     return fig
 
