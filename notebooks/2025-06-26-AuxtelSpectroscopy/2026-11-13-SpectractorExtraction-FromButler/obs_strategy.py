@@ -301,27 +301,35 @@ def plot_color_magnitude(df, cat):
     return fig
 
 
-def plot_skymap(df, cat, nlabels=20):
+def plot_skymap(df, cat, nlabels=20, size_range=(5.0, 300.0)):
     """South polar projection; dashed line = Galactic plane.
 
     Same target labelling and B-V colour map as plot_skymap_skyproj: the ``nlabels``
     most observed targets and the polar standard are named; grey = no B-V.
+    Marker area grows linearly with log10(number of exposures), from size_range[0]
+    (1 exposure) to size_range[1] (most observed target); a legend gives the scale.
     """
     cat = cat.dropna(subset=["ra", "dec"])
     n = df["target"].value_counts().reindex(cat.index).fillna(0)
+    smin, smax = size_range
+    nmax = max(float(n.max()), 10.0)
+
+    def area(k):  # marker area in pt^2, linear in log10(exposures)
+        return smin + (smax - smin) * np.log10(np.clip(k, 1, None)) / np.log10(nmax)
+
     rmax = 90 + max(10.0, np.nanmax(cat["dec"]) + 5)
     fig, ax = plt.subplots(figsize=(8, 8), subplot_kw={"projection": "polar"})
     cmap = BV_CMAP.copy()
     cmap.set_bad("0.6")  # targets without B-V
     sc = ax.scatter(np.radians(cat["ra"]), 90 + cat["dec"],
-                    s=25 + 90 * np.log10(n.clip(lower=1)),
+                    s=area(n.to_numpy()),
                     c=cat["BV"].to_numpy(dtype=float),
                     cmap=cmap, norm=BV_NORM, edgecolor="k", linewidth=0.6,
                     plotnonfinite=True, zorder=3)
     gal = SkyCoord(l=np.linspace(0, 360, 721) * u.deg, b=np.zeros(721) * u.deg,
                    frame="galactic").icrs
     r = np.where(90 + gal.dec.deg <= rmax, 90 + gal.dec.deg, np.nan)
-    ax.plot(gal.ra.rad, r, "k--", lw=0.8, alpha=0.5)
+    ax.plot(gal.ra.rad, r, "k--", lw=0.8, alpha=0.5, label="Galactic plane")
     labelled = list(n.nlargest(nlabels).index)
     if POLAR in cat.index and POLAR not in labelled:
         labelled.append(POLAR)
@@ -334,6 +342,14 @@ def plot_skymap(df, cat, nlabels=20):
     decs = np.array([-60, -30, 0])
     ax.set_rgrids(90 + decs, [f"{d}°" for d in decs])
     ax.set_ylim(0, rmax)
+    # Legends in the empty corners of the (square) axes box
+    legend_milky_way = ax.legend(loc="upper left", fontsize=10)
+    ax.add_artist(legend_milky_way)
+    refs = [k for k in (10, 100, 1000, 10000) if k <= nmax]
+    size_handles = [Line2D([], [], marker="o", ls="", mfc="0.85", mec="k", mew=0.6,
+                           ms=np.sqrt(area(k)), label=f"{k}") for k in refs]
+    ax.legend(handles=size_handles, title="Observations", loc="lower left", fontsize=8,
+              title_fontsize=8, labelspacing=1.2, borderpad=0.5)
     fig.colorbar(sc, ax=ax, label="B - V", shrink=0.7, pad=0.1)
     fig.tight_layout()
     return fig
