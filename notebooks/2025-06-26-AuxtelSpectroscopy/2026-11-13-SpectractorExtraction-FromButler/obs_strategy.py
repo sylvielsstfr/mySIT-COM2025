@@ -683,3 +683,35 @@ def nightly_summary(df):
         f"fraction of nights with {POLAR}": polar_nights.mean(),
         "fraction of nights with all 3 filters": all_filters.mean(),
     })
+
+
+def build_target_table(df, cat):
+    """One row per target: catalog information and observation statistics.
+
+    ra, dec are in degrees (ICRS), plx in mas. Colours are observed values and
+    MV has no extinction correction. n_total = n_empty + n_BG40 + n_OG550.
+    Targets are sorted from the most to the least observed.
+    """
+    counts = counts_table(df)
+    counts.columns = [f"n_{f}" for f in counts.columns]
+    counts.insert(0, "n_total", counts.sum(axis=1))
+
+    info = cat.reindex(counts.index)
+    info["UB"] = info["U"] - info["B"]
+    info["VR"] = info["V"] - info["R"]
+    info["VJ"] = info["V"] - info["J"]
+    info["GJ"] = info["G"] - info["J"]
+    columns = ["main_id", "ra", "dec", "sp_type", "otype", "plx",
+               "U", "B", "V", "R", "G", "J", "UB", "BV", "VR", "VJ", "GJ", "MV"]
+
+    stats = df.groupby("target").agg(
+        n_nights=("night", "nunique"),
+        first_date=("date", "min"),
+        last_date=("date", "max"),
+        airmass_min=("airmass", "min"),
+        airmass_median=("airmass", "median"),
+        airmass_max=("airmass", "max"),
+    )
+    table = info[columns].join(counts).join(stats)
+    table.index.name = "target"
+    return table
