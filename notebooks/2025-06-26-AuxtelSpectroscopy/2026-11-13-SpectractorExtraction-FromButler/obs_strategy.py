@@ -301,22 +301,33 @@ def plot_color_magnitude(df, cat):
     return fig
 
 
-def plot_skymap(df, cat):
-    """South polar projection; dashed line = Galactic plane."""
+def plot_skymap(df, cat, nlabels=20):
+    """South polar projection; dashed line = Galactic plane.
+
+    Same target labelling and B-V colour map as plot_skymap_skyproj: the ``nlabels``
+    most observed targets and the polar standard are named; grey = no B-V.
+    """
+    cat = cat.dropna(subset=["ra", "dec"])
     n = df["target"].value_counts().reindex(cat.index).fillna(0)
     rmax = 90 + max(10.0, np.nanmax(cat["dec"]) + 5)
     fig, ax = plt.subplots(figsize=(8, 8), subplot_kw={"projection": "polar"})
+    cmap = BV_CMAP.copy()
+    cmap.set_bad("0.6")  # targets without B-V
     sc = ax.scatter(np.radians(cat["ra"]), 90 + cat["dec"],
-                    s=25 + 90 * np.log10(n.clip(lower=1)), c=cat["BV"],
-                    cmap=BV_CMAP, norm=BV_NORM, edgecolor="k", linewidth=0.6,
-                    zorder=3)
+                    s=25 + 90 * np.log10(n.clip(lower=1)),
+                    c=cat["BV"].to_numpy(dtype=float),
+                    cmap=cmap, norm=BV_NORM, edgecolor="k", linewidth=0.6,
+                    plotnonfinite=True, zorder=3)
     gal = SkyCoord(l=np.linspace(0, 360, 721) * u.deg, b=np.zeros(721) * u.deg,
                    frame="galactic").icrs
     r = np.where(90 + gal.dec.deg <= rmax, 90 + gal.dec.deg, np.nan)
     ax.plot(gal.ra.rad, r, "k--", lw=0.8, alpha=0.5)
-    if POLAR in cat.index:
-        ax.annotate(POLAR, (np.radians(cat.loc[POLAR, "ra"]), 90 + cat.loc[POLAR, "dec"]),
-                    xytext=(8, 8), textcoords="offset points", fontsize=9)
+    labelled = list(n.nlargest(nlabels).index)
+    if POLAR in cat.index and POLAR not in labelled:
+        labelled.append(POLAR)
+    for name in labelled:
+        ax.text(np.radians(cat.loc[name, "ra"] + 2), 90 + cat.loc[name, "dec"] + 4, name,
+                fontsize=8, ha="center", va="bottom", zorder=11)
     ax.set_theta_zero_location("N")
     ax.set_theta_direction(-1)
     ax.set_thetagrids(range(0, 360, 45), [f"{h}h" for h in range(0, 24, 3)])
