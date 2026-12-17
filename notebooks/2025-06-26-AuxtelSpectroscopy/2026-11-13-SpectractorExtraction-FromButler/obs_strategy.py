@@ -24,6 +24,31 @@ FCOLORS = {"empty": "green", "BG40": "blue", "OG550": "red"}
 POLAR = "HD185975"  # CALSPEC standard close to the south celestial pole
 # Known typos in the TARGET header; the recorded RA/DEC match the corrected name.
 TARGET_ALIASES = {"HD160760": "HD167060"}
+
+# Rubin LSST Deep Drilling Fields, (ra, dec) in degrees (ICRS), baseline survey strategy
+# (survey-strategy.lsst.io); EDFS is split in two pointings sharing the DDF visits.
+DDF_FIELDS = {
+    "ELAIS-S1": (9.45, -44.00),
+    "XMM-LSS": (35.71, -4.75),
+    "ECDFS": (53.12, -28.10),
+    "COSMOS": (150.10, 2.18),
+    "EDFS-a": (58.90, -49.32),
+    "EDFS-b": (63.60, -47.60),
+}
+DDF_STYLE = dict(marker="X", s=90, c="k", edgecolors="white", linewidths=0.8, zorder=12)
+
+
+def ddf_positions():
+    """Rubin DDF positions as a DataFrame (index = field name, columns ra, dec)."""
+    return pd.DataFrame(DDF_FIELDS, index=["ra", "dec"]).T
+
+
+def ddf_labels(ddf):
+    """(name, ra, dec) to write on a map; EDFS-a and -b share one label."""
+    for name, row in ddf.iterrows():
+        if name == "EDFS-b":
+            continue
+        yield ("EDFS" if name == "EDFS-a" else name), row["ra"], row["dec"]
 PACHON = EarthLocation(lat=-30.2446 * u.deg, lon=-70.7494 * u.deg, height=2663 * u.m)
 BV_NORM = Normalize(-0.35, 1.0)
 BV_CMAP = plt.cm.RdYlBu_r
@@ -308,7 +333,7 @@ def plot_color_magnitude(df, cat):
     return fig
 
 
-def plot_skymap(df, cat, nlabels=20, size_range=(1.0, 300.0)):
+def plot_skymap(df, cat, nlabels=20, size_range=(1.0, 300.0), show_ddf=False):
     """South polar projection; dashed line = Galactic plane.
 
     Same target labelling and B-V colour map as plot_skymap_skyproj: the ``nlabels``
@@ -343,6 +368,13 @@ def plot_skymap(df, cat, nlabels=20, size_range=(1.0, 300.0)):
     for name in labelled:
         ax.text(np.radians(cat.loc[name, "ra"] + 2), 90 + cat.loc[name, "dec"] + 4, name,
                 fontsize=8, ha="center", va="bottom", zorder=11)
+    # Rubin DDF fields (black crosses), optional
+    if show_ddf:
+        ddf = ddf_positions()
+        ax.scatter(np.radians(ddf["ra"]), 90 + ddf["dec"], label="Rubin DDF", **DDF_STYLE)
+        for name, ra, dec in ddf_labels(ddf):
+            ax.text(np.radians(ra), 90 + dec - 4, name, fontsize=8, fontweight="bold",
+                    ha="center", va="top", zorder=13)
     ax.set_theta_zero_location("N")
     ax.set_theta_direction(-1)
     ax.set_thetagrids(range(0, 360, 45), [f"{h}h" for h in range(0, 24, 3)])
@@ -365,8 +397,10 @@ def plot_skymap(df, cat, nlabels=20, size_range=(1.0, 300.0)):
 
 def plot_skymap_skyproj(df, cat, projection="mcbryde", nlabels=20, dec_max=20.0,
                         #size_range=(10.0, 150.0)):
-                        size_range=(1.0, 300.0)):
+                        size_range=(1.0, 300.0), show_ddf=False):
     """Southern sky (dec <= dec_max) with skyproj: 'mcbryde' or 'laea' (south pole).
+
+    show_ddf=True adds the Rubin LSST Deep Drilling Fields as black crosses.
 
     Marker area grows linearly with log10(number of exposures), from size_range[0]
     (1 exposure) to size_range[1] (most observed target); a legend gives the scale.
@@ -425,6 +459,16 @@ def plot_skymap_skyproj(df, cat, projection="mcbryde", nlabels=20, dec_max=20.0,
     for name in labelled:
         sp.ax.text(cat.loc[name, "ra"]+2, cat.loc[name, "dec"] + 4, name,
                    fontsize=8, ha="center", va="bottom", zorder=11)
+    # Rubin DDF fields (black crosses), optional
+    if show_ddf:
+        ddf = ddf_positions()
+        ddf = ddf[ddf["dec"] <= dec_max]
+        dsc = sp.ax.scatter(ddf["ra"].to_numpy(), ddf["dec"].to_numpy(),
+                            label="Rubin DDF", clip_on=False, **DDF_STYLE)
+        dsc.set_transform(IdentityTransform())
+        for name, ra, dec in ddf_labels(ddf):
+            sp.ax.text(ra, dec - 4, name, fontsize=8, fontweight="bold",
+                       ha="center", va="top", zorder=13)
     #fig.colorbar(sc, ax=sp.ax, label="B - V", shrink=0.6, pad=0.08)
     fig.colorbar(sc, ax=sp.ax, label="B - V", shrink=0.8, pad=0.05)
     # Legends: inside the corners for the polar view, below the map for McBryde
