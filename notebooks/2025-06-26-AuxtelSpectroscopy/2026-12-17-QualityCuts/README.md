@@ -2,7 +2,7 @@
 
 - author: Sylvie Dagoret-Campagne
 - creation date: 2026-01-16
-- last update: 2026-03-02
+- last update: 2026-12-18
 - affiliation: IJCLab
 - kernels: `w_2026_02` / `w_2026_03` (USDF), `base` (emac), `conda_py313` (laptop)
 
@@ -122,6 +122,47 @@ Evaluates the performance (PWV accuracy, resolution, efficiency) of the final cu
 **`QCUT15_SummaryQualityCuts-ComparePWV_accuracy_resolution_allcuts_alltargets.ipynb`**
 
 Final consolidated comparison of PWV accuracy and resolution across all cut configurations and all targets. Extends QCUT12 to include the final cut decisions from QCUT13/14. Generates the definitive summary tables. Figures saved in `figs_QCUT15/`, data in `data_QCUT15/`.
+
+---
+
+## PWV metrics used in QCUT08 and QCUT11
+
+The PWV performance of a selection is characterised by three metrics, computed for the **spectrogram** PWV (`ram`, column `PWV [mm]_ram`) and for the **spectrum** PWV (`rum`, column `PWV [mm]_rum`), separately for each filter (`empty`, `OG550_65mm_1`). QCUT08 computes them with **no cut**, QCUT11 with the cuts of one user (`df_keep`), QCUT12 compares both.
+
+Observations are grouped by (`TARGET`, `nightObs`, `FILTER`) and sorted in time: PWV_1 ... PWV_n measured at t_1 < ... < t_n. The metric of the central measurement i uses its previous (i-1) and next (i+1) neighbours in the same group. A group needs at least 3 measurements; the first and last measurement of a group get NaN.
+
+| Metric | Definition | Columns | Function (`mysitcom.auxtel.pwv`) |
+|---|---|---|---|
+| `diff_PWV` | PWV_ram - PWV_rum of the same exposure (consistency between the two estimates, not a repeatability) | `diff_PWV`, `diff_PWV_norm` | pre-processing section of the notebooks |
+| interpolation repeatability | PWV_i minus the linear interpolation of PWV_(i-1) and PWV_(i+1) at time t_i | `PWV [mm]_ram_repeatinterp_ram`, `PWV [mm]_rum_repeatinterp_rum`, `dt_repeatinterp_*` | `pwv_deviation_from_linear_interp_datetime` |
+| difference repeatability | PWV_(i+1) - PWV_(i-1) (next minus previous), stored on the central row i | `PWV [mm]_ram_repeatdiff_ram`, `PWV [mm]_rum_repeatdiff_rum`, `dt_repeatdiff_*` | `pwv_next_prev_difference_datetime` |
+
+```
+w              = (t_i - t_(i-1)) / (t_(i+1) - t_(i-1))
+repeatinterp_i = PWV_i - [ (1 - w) * PWV_(i-1) + w * PWV_(i+1) ]
+repeatdiff_i   = PWV_(i+1) - PWV_(i-1)
+dt_i           = t_(i+1) - t_(i-1)      (minutes)
+```
+
+Points to keep in mind:
+
+- `repeatdiff` is **not** the difference of two consecutive measurements: it is next minus previous (two steps apart), the central measurement is not used.
+- With cuts (QCUT11) the neighbours are the neighbours **inside the selected sample**, so dt is larger than without cuts (QCUT08).
+- In the notebooks, the `dropna` on the `repeatinterp` columns (removes first and last point of each group) is done before `repeatdiff` is computed, so `repeatdiff` is evaluated on that reduced sample.
+- Statistics per filter (`compute_atmparam_stats_per_filter`): mean, median, sigma (std, ddof=1), sigma_mad (1.4826 x MAD), sigma_iqr (IQR / 1.349). They are combined in one table (Table 6) and written to CSV in `data_QCUT08/` and `data_QCUT11/`.
+- The tables give the raw spreads of the metrics. For independent measurements with the same error sigma: std(repeatdiff) = sqrt(2) x sigma, and std(repeatinterp) = sigma x sqrt(1 + (1-w)^2 + w^2), i.e. sqrt(1.5) x sigma for w = 1/2. These factors are not applied in the code.
+
+### Structure of QCUT11
+
+1. Setup (imports, paths, configuration from `QCUT00_parameters.py`)
+2. Data loading and pre-processing (time, `nightObs`, filters)
+3. Targets list and colour palette (one colour per target, all targets covered)
+4. Derived quantities before the cuts (`diff_PWV`, normalised chi2, angles)
+5. Cut definitions of each user (`data_QCUT11/cuts_<user>.json`) and user selection
+6. Apply the cuts: `df_stats` (per target and filter), `df_stats_v2` (per target, filter and parameter), `df_keep` (selected rows)
+7. Selection fraction per target / filter / parameter
+8. PWV repeatability on `df_keep`
+9. Summary table of PWV accuracy / resolution, written to CSV
 
 ---
 
