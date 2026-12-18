@@ -75,6 +75,7 @@ OZONE_ERR_COL = f"ozone [db]_err_{PWV_METHOD}"
 VAOD_COL = f"VAOD_{PWV_METHOD}"
 VAOD_ERR_COL = f"VAOD_err_{PWV_METHOD}"
 DCCD_FIT_COL = f"D_CCD [mm]_{PWV_METHOD}"
+TIME_COL = "Time"
 
 # Other columns used by the cuts
 CHI2_COL = "CHI2_FIT"

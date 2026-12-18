@@ -72,6 +72,7 @@ Extends QCUT06 to query ConsDB external parameters for all targets. Provides a b
 **`QCUT08_ExploreHoloQuality_ImpactOfAllQualityCuts.ipynb`**
 
 Produces comprehensive histograms and 2D scatter plots of all quality parameters (D_CCD, CHI2_FIT, airmass, PWV, ΔPW V…) with **no cut applied**. Computes and writes to CSV the **PWV accuracy and resolution** in the no-cut case, serving as the baseline reference. Figures saved in `figs_QCUT08/`, data saved in `data_QCUT08/`.
+- The results on repeatavility of this notebook without quality cut are used later to compare esults on repeatavility of this notebook with quality cuts
 
 ### QCUT09 — Parameter histograms per target with extended ranges
 **`QCUT09_ExploreHoloQuality_ImpactOfAllQualityCuts_bytarget.ipynb`**
@@ -97,21 +98,23 @@ Studies the fraction of selected observations as a function of cut thresholds. G
 **`QCUT11_SelectQualityCuts-CompareUsersConfig.ipynb`**
 
 Reads JSON cut configuration files from multiple users, applies each user's cuts to the dataset, and computes the resulting PWV accuracy and resolution per filter. Writes per-user CSV result tables. Figures saved in `figs_QCUT11/`, data in `data_QCUT11/`.
+- Don't forget to run this notebooks, once per user : `sylvie`, `corentin`, `enya`
 
 ### QCUT12 — Summary table: compare no-cut vs user cuts on PWV performance
 **`QCUT12_SummaryQualityCuts-ComparePWV_accuracy_resolution_Users.ipynb`**
 
 Reads the CSV files produced by QCUT08 (no-cut baseline) and QCUT11 (per-user cuts) and assembles a combined comparison table showing PWV accuracy and resolution for each user's cut configuration. Output HTML and PDF tables are written. Figures saved in `figs_QCUT12/`, data in `data_QCUT12/`.
+- Just do substraction of pandas dataframes on repeatability : `No cut` - `with cut`for the 3 users `sylvie`, `corentin`, `enya` to find the best quality cut
 
 ### QCUT13 — Final decision on cut parameter configuration
 **`QCUT13_SelectQualityCuts-ParameterCutConfig-FinalDecision.ipynb`**
-
 Makes the final selection of cut thresholds based on the results of QCUT10–QCUT12. Produces the definitive cut configuration and documents the rationale. Figures saved in `figs_QCUT13/`, data in `data_QCUT13/`.
+- Check quality cuts on parameters, one parameter by one (must change the slected parameter by hand) ==> usefull to tune the selection cuts  
 
 ### QCUT13b — Final decision (variant)
 **`QCUT13b_SelectQualityCuts-ParameterCutConfig-FinalDecision.ipynb`**
-
 Variant of QCUT13 exploring an alternative final cut configuration. Figures saved in `figs_QCUT13b/`, data in `data_QCUT13b/`.
+View all parameters
 
 ### QCUT14 — Performance summary for the final cut configuration
 **`QCUT14_SelectQualityCuts-ParameterCutConfig-Performances.ipynb`**
