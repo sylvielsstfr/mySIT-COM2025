@@ -151,6 +151,7 @@ Points to keep in mind:
 
 - `repeatdiff` is **not** the difference of two consecutive measurements: it is next minus previous (two steps apart), the central measurement is not used.
 - With cuts (QCUT11) the neighbours are the neighbours **inside the selected sample**, so dt is larger than without cuts (QCUT08).
+- **dt units (fixed 2026-12-18 in `libProcessDataPWV.py`)**: `dt_*` columns are real pandas Timedelta whatever `time_unit` is (`time_unit` is kept for backward compatibility only), so `.dt.total_seconds() / 60` gives minutes. Before the fix, `time_unit="min"` gave `dt_*_min` in hours, and the interpolation weights of `repeatinterp` used dt truncated to whole seconds. PWV statistics computed before the fix must be recomputed (`diff_PWV` and `repeatdiff` are unchanged, `repeatinterp` changes slightly).
 - In the notebooks, the `dropna` on the `repeatinterp` columns (removes first and last point of each group) is done before `repeatdiff` is computed, so `repeatdiff` is evaluated on that reduced sample.
 - Statistics per filter (`compute_atmparam_stats_per_filter`): mean, median, sigma (std, ddof=1), sigma_mad (1.4826 x MAD), sigma_iqr (IQR / 1.349). They are combined in one table (Table 6) and written to CSV in `data_QCUT08/` and `data_QCUT11/`.
 - The tables give the raw spreads of the metrics. For independent measurements with the same error sigma: std(repeatdiff) = sqrt(2) x sigma, and std(repeatinterp) = sigma x sqrt(1 + (1-w)^2 + w^2), i.e. sqrt(1.5) x sigma for w = 1/2. These factors are not applied in the code.

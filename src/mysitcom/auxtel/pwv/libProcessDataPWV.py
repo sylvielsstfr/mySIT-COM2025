@@ -199,8 +199,18 @@ def pwv_deviation_from_linear_interp_datetime(
     Same as pwv_deviation_from_linear_interp but with time_col
     as pd.datetime64.
 
-    time_unit controls the unit of dt output.
+    Output columns (added to a copy of df):
+      - <pwv_col>_<suffix> : PWV_i - linear interpolation of (PWV_prev, PWV_next) at t_i
+      - dt_<suffix>        : t_next - t_prev, stored as a pandas Timedelta (real duration)
+
+    time_unit is kept for backward compatibility only. It no longer rescales dt:
+    dt is always a real Timedelta, so dt.dt.total_seconds()/60 gives minutes
+    whatever time_unit is (before the fix of 2026-12-18, time_unit="min" gave
+    a dt scaled twice, i.e. expressed in hours after the conversion to minutes).
     """
+
+    if time_unit not in ("s", "min", "h", "d"):
+        raise ValueError(f"time_unit must be one of s, min, h, d, got {time_unit}")
 
     df = df.copy()
 
@@ -208,7 +218,7 @@ def pwv_deviation_from_linear_interp_datetime(
     dt_col = f"dt_{suffix}"
 
     df[pwv_dev_col] = np.nan
-    df[dt_col] = np.nan
+    df[dt_col] = pd.Series(pd.NaT, index=df.index, dtype="timedelta64[ns]")
 
     grouped = df.groupby([target_col, night_col, filter_col])
 
@@ -226,40 +236,24 @@ def pwv_deviation_from_linear_interp_datetime(
         t_curr = t[1:-1]
         t_next = t[2:]
 
-        # Timedelta objects
+        # Real durations (numpy timedelta64), independent of time_unit
         dt_prev = t_curr - t_prev
         dt_tot = t_next - t_prev
 
-        # Convert to float in chosen unit
-        dt_prev_val = pd.to_timedelta(dt_prev).astype("timedelta64[s]")
-        dt_tot_val = pd.to_timedelta(dt_tot).astype("timedelta64[s]")
-
-        unit_scale = {
-            "s": 1.0,
-            "min": 60.0,
-            "h": 3600.0,
-            "d": 86400.0,
-        }[time_unit]
-
-        dt_prev_val = dt_prev_val / unit_scale
-        dt_tot_val = dt_tot_val / unit_scale
+        # Interpolation weight w = (t_i - t_prev) / (t_next - t_prev), dimensionless
+        w = dt_prev / dt_tot
 
         pwv_prev = pwv[:-2]
         pwv_curr = pwv[1:-1]
         pwv_next = pwv[2:]
 
-        pwv_interp = pwv_prev + (pwv_next - pwv_prev) * (
-            dt_prev_val / dt_tot_val
-        )
-
+        pwv_interp = pwv_prev + (pwv_next - pwv_prev) * w
         pwv_dev = pwv_curr - pwv_interp
 
         idx = g.index[1:-1]
 
         df.loc[idx, pwv_dev_col] = pwv_dev
-        df.loc[idx, dt_col] = dt_tot_val
-
-        df["dt_col"] = pd.to_timedelta(df[dt_col], unit=time_unit)
+        df.loc[idx, dt_col] = pd.to_timedelta(dt_tot).astype("timedelta64[ns]")
 
     return df
 
@@ -277,6 +271,10 @@ def pwv_next_prev_difference_datetime(
     """
     Compute PWV(next) - PWV(previous) and time(next) - time(previous),
     using datetime columns. Values are assigned to the central row.
+
+    dt_<suffix> is stored as a pandas Timedelta (real duration). time_unit is kept
+    for backward compatibility only and does not rescale dt any more (see
+    pwv_deviation_from_linear_interp_datetime).
     """
 
     df = df.copy()
@@ -285,16 +283,12 @@ def pwv_next_prev_difference_datetime(
     dt_col = f"dt_{suffix}"
 
     df[pwv_diff_col] = np.nan
-    df[dt_col] = np.nan
+    df[dt_col] = pd.Series(pd.NaT, index=df.index, dtype="timedelta64[ns]")
 
     grouped = df.groupby([target_col, night_col, filter_col])
 
-    unit_scale = {
-        "s": 1.0,
-        "min": 60.0,
-        "h": 3600.0,
-        "d": 86400.0,
-    }[time_unit]
+    if time_unit not in ("s", "min", "h", "d"):
+        raise ValueError(f"time_unit must be one of s, min, h, d, got {time_unit}")
 
     for _, g in grouped:
 
@@ -312,9 +306,9 @@ def pwv_next_prev_difference_datetime(
         pwv_prev = pwv[:-2]
         pwv_next = pwv[2:]
 
-        # Time difference
+        # Time difference (real duration, independent of time_unit)
         dt = t_next - t_prev
-        dt_val = pd.to_timedelta(dt).astype("timedelta64[s]") / unit_scale
+        dt_val = pd.to_timedelta(dt).astype("timedelta64[ns]")
 
         # PWV difference
         pwv_diff = pwv_next - pwv_prev
@@ -323,9 +317,6 @@ def pwv_next_prev_difference_datetime(
 
         df.loc[idx, pwv_diff_col] = pwv_diff
         df.loc[idx, dt_col] = dt_val
-
-    # Optional: store dt as timedelta again
-    df[dt_col] = pd.to_timedelta(df[dt_col], unit=time_unit)
 
     return df
 
