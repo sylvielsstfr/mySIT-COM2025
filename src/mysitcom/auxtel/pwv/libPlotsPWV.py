@@ -4935,7 +4935,130 @@ def plot_atmparam_hist_bytargetsedtype(
     # ----------------------------
 
     fig.tight_layout()
-
     return fig, ax
 
+
+def plot_atm2param_vs_time(
+    df,
+    time_col="Time",
+    filter_col="FILTER",
+    target_col="TARGET",
+    param1_col="PWV [mm]_ram",
+    param1_err_col="PWV [mm]_err_ram",
+    param2_col="PWV [mm]_rum",
+    param2_err_col="PWV [mm]_err_rum",
+    target_color_map=None,
+    filter_marker_map=None,
+    param_min_fig=None,
+    param_max_fig=None,
+    param_min_cut=None,
+    param_max_cut=None,
+    title_param="Atmospheric Parameters vs Time",
+    alpha=0.7,
+    date_format="%y-%m-%d",
+    figsize=(16, 4),
+    axs=None
+):
+    """
+    Plots two parameters vs time.
+    Legend is dynamically filtered to show only present Targets and Filters.
+    """
+    data = df.copy()
+
+    # --- Robust Map Handling (Local Copy) ---
+    t_map_full = dict(target_color_map) if target_color_map is not None else {}
+    f_map_full = dict(filter_marker_map) if filter_marker_map is not None else {}
+
+    # Identify categories actually present in THIS dataframe
+    present_filters = sorted(data[filter_col].unique())
+    present_targets = sorted(data[target_col].unique())
+
+    # --- Datetime handling ---
+    if is_datetime64_any_dtype(data[time_col]):
+        try:
+            data[time_col] = data[time_col].dt.tz_convert(None)
+        except:
+            pass
+
+    # --- Dynamic Date Format Test ---
+    time_min = data[time_col].min()
+    time_max = data[time_col].max()
+    timespan = time_max - time_min
+
+    # Si la durée totale est inférieure à 12 heures
+    if timespan < pd.Timedelta(hours=12):
+        actual_date_format = "%H:%M"
+    else:
+        actual_date_format = date_format
+
+
+
+    if axs is None:
+        fig, ax = plt.subplots(1, 1, figsize=figsize)
+    else:
+        ax = axs
+        fig = ax.figure
+
+    # --- Plotting loop ---
+    for target in present_targets:
+        target_sub = data[data[target_col] == target]
+        color = t_map_full.get(target, "black")
+
+        for filt in present_filters:
+            sub = target_sub[target_sub[filter_col] == filt]
+            if sub.empty:
+                continue
+
+            marker = f_map_full.get(filt, "o")
+
+            # Param 1: Full
+            ax.errorbar(
+                sub[time_col], sub[param1_col], yerr=sub[param1_err_col],
+                fmt=marker, color=color, markersize=7, alpha=alpha, capsize=0
+            )
+
+            # Param 2: Open
+            ax.errorbar(
+                sub[time_col], sub[param2_col], yerr=sub[param2_err_col],
+                fmt=marker, color=color, markersize=9, markerfacecolor='none',
+                markeredgewidth=1.5, alpha=alpha, capsize=0
+            )
+
+    # --- Dynamic Legend Construction ---
+    legend_elements = []
+
+    # 1. Parameter Definitions (Always shown)
+    legend_elements.append(Line2D([0], [0], color='k', marker='o', linestyle='None', label=f'Full: {param1_col}'))
+    legend_elements.append(Line2D([0], [0], color='k', marker='o', markerfacecolor='none', markeredgewidth=1.5, linestyle='None', label=f'Open: {param2_col}'))
+
+    # 2. Present Filters Only
+    legend_elements.append(Line2D([0], [0], color='w', label=' ')) # Spacer
+    for f in present_filters:
+        m = f_map_full.get(f, "o")
+        legend_elements.append(Line2D([0], [0], marker=m, color='w', markerfacecolor='gray', markersize=8, label=f"Filt: {f}"))
+
+    # 3. Present Targets Only
+    legend_elements.append(Line2D([0], [0], color='w', label=' ')) # Spacer
+    for t in present_targets:
+        c = t_map_full.get(t, "black")
+        legend_elements.append(Line2D([0], [0], marker='s', color='w', markerfacecolor=c, markersize=8, label=f"Obj: {t}"))
+
+    # Since the legend is filtered, 1 column is usually enough
+    ax.legend(handles=legend_elements, loc='upper left', bbox_to_anchor=(1.05, 1),
+              ncol=1, fontsize='small', title="Night Observations")
+
+    # --- Formatting ---
+    if param_min_fig is not None and param_max_fig is not None:
+        ax.set_ylim(param_min_fig, param_max_fig)
+
+    ax.set_ylabel("PWV [mm]")
+    ax.set_title(title_param)
+    ax.grid(True, alpha=0.4)
+    ax.xaxis.set_major_formatter(DateFormatter(actual_date_format))
+    plt.setp(ax.get_xticklabels(), rotation=45, ha="right")
+
+    ax.minorticks_on()
+    ax.tick_params(axis="both", which="both", top=True, right=True, labelright=True)
+
+    return fig, ax
 

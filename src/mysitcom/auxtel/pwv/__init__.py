@@ -2,6 +2,7 @@ from .libAstroPWV import GetNightBoundariesDict, GetNightMidnightsDict, get_astr
 from .libPlotsPWV import (
            bar_counts_by_night,
            get_filter_color,
+           plot_atm2param_vs_time,
            plot_atmparam_diff_hist_per_filter,
            plot_atmparam_diff_vs_time,
            plot_atmparam_hist_bytargetsedtype,
@@ -81,5 +82,6 @@ __all__ = ["get_astronomical_midnight",
            "plot_atmparam_hist_stacked_bytarget",
            "plot_atmparam_hist_bytargetsedtype",
            "plot_atmparam_vs_time_byfilter_bytargetsedtype",
-           "compute_all_performances_on_diffpwv_pwvrepinterp_pwvrepdiff"
+           "compute_all_performances_on_diffpwv_pwvrepinterp_pwvrepdiff",
+           "plot_atm2param_vs_time"
           ]
