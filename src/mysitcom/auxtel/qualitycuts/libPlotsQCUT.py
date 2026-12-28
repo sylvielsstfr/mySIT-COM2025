@@ -4921,3 +4921,194 @@ def plot_param_hist_per_filter(
     fig.tight_layout()
     return fig
 
+
+
+def plot_exposure_time_intervals(
+    df_spec,
+    time_col="Time",
+    filter_col="FILTER",
+    night_col="nightObs",
+    filters=("empty", "BG40_65mm_1", "OG550_65mm_1"),
+    bins=50,
+    figsize=(10, 5),
+    DTMIN=0.,
+    DTMAX=60.,
+    yscale="log"
+):
+    """Distribution of time difference between exposires in minutes
+
+    Args:
+        df_spec (_type_): input dataframe with exposure times and filters
+        time_col (str, optional): _description_. Defaults to "Time".
+        filter_col (str, optional): _description_. Defaults to "FILTER".
+        night_col (str, optional): _description_. Defaults to "nightObs".
+        filters (tuple, optional): _description_. Defaults to ("empty", "BG40_65mm_1", "OG550_65mm_1").
+        bins (int, optional): _description_. Defaults to 50.
+        figsize (tuple, optional): _description_. Defaults to (10, 5).
+        DTMIN (_type_, optional): _description_. Defaults to 0..
+        DTMAX (_type_, optional): _description_. Defaults to 60..
+        yscale (str, optional): _description_. Defaults to "log".
+
+    Raises:
+        ValueError: _description_
+        ValueError: _description_
+    """
+
+    df = df_spec.copy()
+    df[time_col] = pd.to_datetime(
+        df[time_col], utc=True, errors="coerce"
+    )
+
+    df = df.dropna(subset=[time_col, night_col])
+
+    if DTMAX <= DTMIN:
+        raise ValueError("DTMAX must be greater than DTMIN.")
+
+    if yscale not in ("linear", "log"):
+        raise ValueError("yscale doit être 'linear' ou 'log'.")
+
+    # --------------------------------------------------
+    # 1. All filters: consecutive exposures, whatever
+    #    the filter
+    # --------------------------------------------------
+
+    df_all = df.sort_values([night_col, time_col]).copy()
+
+    #convert time difference to minutes
+    df_all["delta_t_min"] = (
+        df_all.groupby(night_col)[time_col]
+        .diff()
+        .dt.total_seconds() / 60.
+    )
+
+    df_all = df_all[
+        (df_all["delta_t_min"] > 0)
+        & (df_all["delta_t_min"] >= DTMIN)
+        & (df_all["delta_t_min"] <= DTMAX)
+    ].copy()
+
+    # --------------------------------------------------
+    # 2. Individual filters
+    # --------------------------------------------------
+
+    df_filter = df.dropna(subset=[filter_col]).copy()
+
+    df_filter = df_filter.sort_values(
+        [filter_col, night_col, time_col]
+    )
+
+    df_filter["delta_t_min"] = (
+        df_filter.groupby([filter_col, night_col])[time_col]
+        .diff()
+        .dt.total_seconds() / 60.
+    )
+
+    df_filter = df_filter[
+        df_filter[filter_col].isin(filters)
+        & (df_filter["delta_t_min"] > 0)
+        & (df_filter["delta_t_min"] >= DTMIN)
+        & (df_filter["delta_t_min"] <= DTMAX)
+    ].copy()
+
+    # --------------------------------------------------
+    # 3. Plot
+    # --------------------------------------------------
+
+    bin_edges = np.linspace(DTMIN, DTMAX, bins + 1)
+
+
+    colors = {
+        "empty": "#777777",       # Gris neutre
+        "BG40_65mm_1": "#2676C9", # Bleu spectral
+        "OG550_65mm_1": "#E34A33" # Rouge-orangé spectral
+    }
+
+    fig, ax = plt.subplots(figsize=figsize)
+
+    # Global histogram: all filters together
+    values_all = df_all["delta_t_min"].values
+
+    if len(values_all) > 0:
+
+        mean_all = np.mean(values_all)
+        median_all = np.median(values_all)
+
+        label_all = (
+            f"All filters (N={len(values_all)})\n"
+            f"  Mean = {mean_all:.2f} min\n"
+            f"  Median = {median_all:.2f} min"
+        )
+
+        ax.hist(
+            values_all,
+            bins=bin_edges,
+            histtype="step",
+            color="black",
+            linewidth=2.2,
+            label=label_all,
+            zorder=5
+        )
+
+        ax.axvline(
+            median_all, color="black",
+            linestyle=":", linewidth=2.0
+        )
+
+    # Individual filter histograms
+    for f in filters:
+
+        values = df_filter.loc[
+            df_filter[filter_col] == f,
+            "delta_t_min"
+        ].values
+
+        if len(values) == 0:
+            continue
+
+        mean_dt = np.mean(values)
+        median_dt = np.median(values)
+
+        label = (
+            f"{f} (N={len(values)})\n"
+            f"  Mean = {mean_dt:.2f} min\n"
+            f"  Median = {median_dt:.2f} min"
+        )
+
+        ax.hist(
+            values,
+            bins=bin_edges,
+            color=colors[f],
+            alpha=0.35,
+            edgecolor=colors[f],
+            linewidth=1.2,
+            label=label
+        )
+
+        ax.axvline(
+            median_dt,
+            color=colors[f],
+            linestyle=":",
+            linewidth=1.6
+        )
+
+    ax.set_xlim(DTMIN, DTMAX)
+    ax.set_yscale(yscale)
+
+    ax.set_xlabel(
+        "Time difference between consecutive exposures [min]",
+        fontsize=12
+    )
+    ax.set_ylabel("Number of exposure intervals", fontsize=12)
+
+    ax.set_title(
+        "Time intervals between consecutive exposures",
+        fontsize=13
+    )
+
+    ax.legend(fontsize=9, frameon=True,loc="upper right",ncols=2)
+    ax.grid(alpha=0.2, which="both")
+
+    plt.tight_layout()
+#    plt.show()
+
+    return fig, ax, df_all, df_filter

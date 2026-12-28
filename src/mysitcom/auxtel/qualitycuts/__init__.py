@@ -12,6 +12,7 @@ from .libPlotsQCUT import (
            plot_dccd_chi2_vs_time_by_filter,
            plot_dccd_chi2_vs_time_by_target_filter,
            plot_dccd_chi2_vs_time_by_target_filter_colorsedtype,
+           plot_exposure_time_intervals,
            plot_frac_pass_per_param,
            plot_param2_vs_param1_colored_by_time,
            plot_param_chi2_correlation_grid,
@@ -88,5 +89,6 @@ __all__ = ["get_filter_color",
            "ListOfFilterOrder",
            "ListOfParamRanges",
            "plot_frac_pass_per_param",
-           "plot_param_hist_per_filter"
+           "plot_param_hist_per_filter",
+           "plot_exposure_time_intervals"
           ]
